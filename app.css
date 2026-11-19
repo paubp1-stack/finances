@@ -149,3 +149,12 @@ details.more summary::-webkit-details-marker{display:none}details.more[open] sum
 .sheet .row-btns{position:sticky;bottom:calc(-1 * (var(--sab) + 20px));margin:22px -20px 0;padding:12px 20px calc(var(--sab) + 20px);background:var(--bg);border-top:1px solid var(--line)}
 .sheet{padding-bottom:0}
 .amount input{max-width:200px}
+
+.mov .when{font-size:12px;color:#8A909A;margin-top:1px}
+.dt{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:10px}.dt .inp{margin-top:6px;-webkit-appearance:none;appearance:none;min-height:50px}
+.hbtns{display:flex;gap:8px}.hbtns a.pill{text-decoration:none;color:var(--ink)}
+.plist.edit li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.plist.edit label{font-weight:500;font-size:15px;flex:1;min-width:0}
+.eurin{position:relative;width:128px;flex:none}.eurin .inp{margin:0;height:46px;text-align:right;padding-right:30px}.eurin span{position:absolute;right:12px;top:13px;color:var(--mute)}
+.savebar{position:sticky;bottom:calc(var(--sab) + 84px);display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 14px rgba(22,24,29,.08)}
+.savebar .btn{min-height:46px;padding:0 26px}.savebar .b{font-size:18px;margin:2px 0 0}

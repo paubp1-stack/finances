@@ -30,7 +30,8 @@ create table if not exists public.movements (
   concept text not null,
   category text not null,
   amount numeric not null check (amount >= 0),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  occurred_at timestamptz
 );
 create index if not exists movements_user_year on public.movements (user_id, year);
 
@@ -70,3 +71,7 @@ begin
     execute format('create policy "own rows" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
   end loop;
 end $$;
+
+-- Permisos perquè els usuaris amb sessió iniciada puguin fer servir les taules (l'RLS continua limitant-los a les seves files)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.profiles, public.years, public.movements, public.budgets, public.savings, public.investments to authenticated;

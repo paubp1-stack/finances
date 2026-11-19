@@ -53,7 +53,7 @@ function shell(body, active) {
 function render() {
   if (!store.state.profile || ui.year == null) return;
   const r = ui.route;
-  const map = { inici: [vInici, 'inici'], moviments: [vMoviments, 'moviments'], pressupost: [vPressupost, 'pressupost'], estalvis: [vEstalvis, 'estalvis'], mes: [vMes, ''], inversions: [vInversions, ''], dades: [vDades, ''], categories: [vCategories, ''], ajustos: [vAjustos, ''], copia: [vCopia, ''] };
+  const map = { inici: [vInici, 'inici'], moviments: [vMoviments, 'moviments'], pressupost: [vPressupost, 'pressupost'], estalvis: [vEstalvis, 'estalvis'], mes: [vMes, ''], inversions: [vInversions, ''], dades: [vDades, ''], categories: [vCategories, ''], 'editar-pressupost': [vEditPres, ''], ajustos: [vAjustos, ''], copia: [vCopia, ''] };
   const [fn, tab] = map[r] || map.inici;
   const focus = document.activeElement?.id;
   const pos = document.activeElement?.selectionStart;
@@ -156,7 +156,7 @@ function vMoviments() {
   const chip = (v, l) => `<button class="chip${f.type === v ? ' on' : ''}" data-act="mov-type" data-v="${v}">${l}</button>`;
   const allCats = [...p.cat_ing, ...p.cat_des];
   const rows = months.map((m) => {
-    const ms = groups[m].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+    const ms = groups[m].sort((a, b) => new Date(sortKey(b)) - new Date(sortKey(a)));
     return `<div class="grouph"><span class="lbl ink">${MESOS[m - 1]} ${ui.year}</span><span class="sub small">${ms.length} ${ms.length === 1 ? 'moviment' : 'moviments'}</span></div>
     <ul class="movs">${ms.map(movRow).join('')}</ul>`;
   }).join('');
@@ -171,13 +171,20 @@ function vMoviments() {
   ${rows || `<p class="empty">${store.state.movements.some((m) => m.year === ui.year) ? 'Cap moviment coincideix amb la cerca.' : 'Encara no has apuntat cap moviment. Toca el botó + per començar.'}</p>`}
   ${list.length ? '<p class="sub small mt12">Toca un moviment per editar-lo o esborrar-lo.</p>' : ''}`;
 }
+const DIES = ['dg.', 'dl.', 'dt.', 'dc.', 'dj.', 'dv.', 'ds.'];
+const MES_CURT = ['gen.', 'febr.', 'març', 'abr.', 'maig', 'juny', 'jul.', 'ag.', 'set.', 'oct.', 'nov.', 'des.'];
+const pad2 = (x) => String(x).padStart(2, '0');
+function fmtWhen(iso) { const d = new Date(iso); return `${DIES[d.getDay()]} ${d.getDate()} ${MES_CURT[d.getMonth()]} · ${pad2(d.getHours())}:${pad2(d.getMinutes())}`; }
+const sortKey = (m) => m.occurred_at || m.created_at || '';
+const localDate = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const localTime = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 function movRow(m) {
   const t = tipus(m.category, P());
   const inc = t === 'Ingrés';
   return `<li><button class="mov" data-act="edit-mov" data-id="${m.id}">
     <span class="av ${inc ? 'g' : t ? 'r' : 'n'}" aria-hidden="true">${esc((m.category || '?')[0])}</span>
-    <span class="mt"><span class="c">${esc(m.concept)}</span><span class="s">${esc(m.category)}${t ? '' : ' · categoria desconeguda'}</span></span>
+    <span class="mt"><span class="c">${esc(m.concept)}</span><span class="s">${esc(m.category)}${t ? '' : ' · categoria desconeguda'}</span><span class="s when">${m.occurred_at ? fmtWhen(m.occurred_at) : 'Sense data'}</span></span>
     <span class="num amt ${inc ? 'good' : ''}">${inc ? '+' : '−'}${eur(m.amount)}</span></button></li>`;
 }
 function movForm(m) {
@@ -186,6 +193,9 @@ function movForm(m) {
   const curMonth = ui.year === today().getFullYear() ? today().getMonth() + 1 : ui.period === 'any' ? 1 : ui.period;
   const st = { type: m ? (tipus(m.category, p) === 'Ingrés' ? 'ing' : 'des') : 'des', cat: m?.category || '', month: m?.month || (ui.period !== 'any' && ui.year !== today().getFullYear() ? ui.period : curMonth) };
   const cats = () => (st.type === 'ing' ? p.cat_ing : p.cat_des);
+  let dDate = '', dTime = '';
+  if (m?.occurred_at) { const d = new Date(m.occurred_at); dDate = localDate(d); dTime = localTime(d); }
+  else if (!m) { const n = today(); const d = ui.year === n.getFullYear() ? n : new Date(ui.year, st.month - 1, 1, n.getHours(), n.getMinutes()); dDate = localDate(d); dTime = localTime(d); }
   const html = `<header class="sheet-h"><button class="iconbtn" data-close aria-label="Tancar">${icon('x', 22)}</button><h2>${isEdit ? 'Editar moviment' : 'Nou moviment'}</h2><span style="width:44px"></span></header>
   <div class="seg" role="group" aria-label="Tipus"><button type="button" data-t="des">Despesa</button><button type="button" data-t="ing">Ingrés</button></div>
   <label class="lbl center mt20" for="f-amt">Import</label>
@@ -193,7 +203,8 @@ function movForm(m) {
   <label class="lbl mt16" for="f-con">Concepte</label>
   <input id="f-con" class="inp" autocomplete="off" maxlength="80" placeholder="Ex.: Dinar uni" value="${esc(m?.concept || '')}">
   <p class="lbl mt16">Categoria</p><div class="chips wrap" id="f-cats"></div>
-  <label class="rowsel mt16"><span>${icon('cal', 18)} Mes</span><select id="f-mon">${MESOS.map((x, i) => `<option value="${i + 1}"${st.month === i + 1 ? ' selected' : ''}>${x} ${ui.year}</option>`).join('')}</select></label>
+  <div class="dt mt16"><label><span class="lbl">Dia</span><input id="f-date" type="date" class="inp" value="${dDate}"></label><label><span class="lbl">Hora</span><input id="f-time" type="time" class="inp" value="${dTime}"></label></div>
+  ${isEdit && !m.occurred_at ? `<p class="sub small">Aquest moviment no tenia data (és de ${MESOS[m.month - 1].toLowerCase()} ${m.year}). Si n'hi poses una, el mes s'actualitzarà.</p>` : ''}
   <p class="err" id="f-err" role="alert"></p>
   <div class="row-btns">${isEdit ? `<button class="btn ghost danger-t" data-del>${icon('trash', 18)} Esborrar</button>` : ''}<button class="btn primary" data-save>${isEdit ? 'Desar canvis' : 'Desar moviment'}</button></div>`;
   openSheet(html, {
@@ -210,10 +221,16 @@ function movForm(m) {
       $('#f-cats', s).onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { st.cat = b.dataset.c; paint(); } };
       if (!isEdit) setTimeout(() => $('#f-amt', s).focus(), 250);
       s.querySelector('[data-save]').onclick = async () => {
-        const amount = parseAmount($('#f-amt', s).value), concept = $('#f-con', s).value.trim(), month = +$('#f-mon', s).value;
-        const err = !(amount > 0) ? "Escriu un import més gran que 0." : !concept ? 'Escriu el concepte.' : !st.cat ? 'Tria una categoria.' : '';
+        const amount = parseAmount($('#f-amt', s).value), concept = $('#f-con', s).value.trim();
+        const ds = $('#f-date', s).value, ts = $('#f-time', s).value || '12:00';
+        const when = ds ? new Date(`${ds}T${ts}`) : null;
+        let err = !(amount > 0) ? "Escriu un import més gran que 0." : !concept ? 'Escriu el concepte.' : !st.cat ? 'Tria una categoria.' : '';
+        if (!err && !when && !isEdit) err = 'Posa el dia del moviment.';
+        if (!err && when && isNaN(when)) err = 'La data no és vàlida.';
+        if (!err && when && !store.state.years[when.getFullYear()]) err = `L'any ${when.getFullYear()} encara no existeix. Crea'l primer a Més.`;
         if (err) { $('#f-err', s).textContent = err; return; }
-        const data = { year: ui.year, month, concept, category: st.cat, amount: Math.round(amount * 100) / 100 };
+        const data = { year: when ? when.getFullYear() : m.year, month: when ? when.getMonth() + 1 : m.month, occurred_at: when ? when.toISOString() : null, concept, category: st.cat, amount: Math.round(amount * 100) / 100 };
+        if (data.year !== ui.year) toast(`Desat a l'any ${data.year}`);
         await guard(isEdit ? store.updateMovement(m.id, data) : store.addMovement(data), isEdit ? 'Canvis desats' : 'Moviment desat');
       };
       const del = s.querySelector('[data-del]');
@@ -240,7 +257,7 @@ function vPressupost() {
     <div class="between"><span class="c">${esc(r.cat)}</span><span class="num small"><b>${eur(r.real)}</b> <span class="mute">/ ${r.budget > 0 ? eur(r.budget) : 'sense límit'}</span></span></div>
     <div class="mt8">${bar(r.pct ?? (r.real > 0 ? 1 : 0), col[r.estat])}</div>
     <div class="between small mute mt6"><span class="est ${r.estat}">${ESTAT_TXT[r.estat]}${r.diff != null ? ` · ${r.diff >= 0 ? 'queden ' + eur(r.diff) : 'excés de ' + eur(-r.diff)}` : ''}</span><span>${r.pct != null ? pct(r.pct, 0) : ''}</span></div></button></li>`;
-  return `<div class="between mb16"><h1 class="h1 m0">Pressupost</h1><button class="pill sm" data-act="period">${per === 'any' ? 'Any complet' : MESOS[per - 1]} ${icon('chev', 14)}</button></div>
+  return `<div class="between mb16"><h1 class="h1 m0">Pressupost</h1><span class="hbtns"><a class="pill sm" href="#/editar-pressupost">${icon('edit', 16)} Editar</a><button class="pill sm" data-act="period">${per === 'any' ? 'Any complet' : MESOS[per - 1]} ${icon('chev', 14)}</button></span></div>
   <div class="dark">
     <p class="lbl">${pr.totBudget > 0 ? 'Diners disponibles' : 'Pressupost'}</p>
     <p class="num big">${pr.totBudget > 0 ? eur(disp) : 'Sense definir'}</p>
@@ -252,6 +269,18 @@ function vPressupost() {
   <ul class="plist">${active.map(row).join('')}</ul>
   ${zero.length ? `<details class="more"><summary>${zero.length} categories sense pressupost ${icon('chev', 14)}</summary><ul class="plist">${zero.map(row).join('')}</ul></details>` : ''}
   <p class="sub small mt12">Verd fins al ${pct(p.avis_pres, 0)}, taronja a partir del ${pct(p.avis_pres, 0)} i vermell quan se supera. El límit que poses és mensual.</p>`;
+}
+function vEditPres() {
+  const p = P(), b = store.state.budgets[ui.year] || {};
+  const tot = p.cat_des.reduce((s2, c) => s2 + (+b[c] || 0), 0);
+  return `${back('#/pressupost', 'Pressupost')}<h1 class="h1">Editar pressupost ${ui.year}</h1>
+  <p class="sub">Escriu el límit mensual de cada categoria. Deixa-ho buit o a 0 si no hi vols límit.</p>
+  <form id="fpres" class="form">
+    <ul class="plist edit">${p.cat_des.map((c, i) => `<li><label for="bp-${i}">${esc(c)}</label><div class="eurin"><input id="bp-${i}" data-cat="${esc(c)}" class="inp num" inputmode="decimal" placeholder="0" value="${b[c] ? numInput(b[c]) : ''}"><span>€</span></div></li>`).join('')}</ul>
+    <p class="sub small mt12">Per afegir, canviar el nom o esborrar categories, ves a <a class="lnk" href="#/categories">Categories</a>.</p>
+    <div class="savebar"><div><p class="lbl">Total mensual</p><p class="num b" id="bp-tot">${eur(tot)}</p></div><button class="btn primary" type="submit">Desar</button></div>
+    <p class="err" id="bp-err" role="alert"></p>
+  </form>`;
 }
 function budgetForm(cat) {
   const cur = (store.state.budgets[ui.year] || {})[cat] || 0;
@@ -499,6 +528,20 @@ function bindView(r) {
     if (vals.some((v) => !(v >= 0))) return ($('#d-err').textContent = 'Els imports han de ser 0 o més.');
     guard(store.setYear(ui.year, { est_inicial: vals[0], objectiu: vals[1], saldo_inicial: vals[2], mes_inici: +$('#d-mes').value }), 'Dades desades');
   };
+  if (r === 'editar-pressupost') {
+    const f = $('#fpres'), inputs = [...f.querySelectorAll('input[data-cat]')];
+    const val = (el) => (el.value.trim() === '' ? 0 : parseAmount(el.value));
+    f.oninput = () => { const t = inputs.reduce((s2, el) => s2 + (val(el) >= 0 ? val(el) : 0), 0); $('#bp-tot').textContent = eur(t); };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const bad = inputs.find((el) => !(val(el) >= 0));
+      if (bad) { $('#bp-err').textContent = `L'import de «${bad.dataset.cat}» no és vàlid.`; bad.focus(); return; }
+      const cur = store.state.budgets[ui.year] || {};
+      const changes = inputs.map((el) => [el.dataset.cat, Math.round(val(el) * 100) / 100]).filter(([c, v]) => (+cur[c] || 0) !== v);
+      try { for (const [c, v] of changes) await store.setBudget(ui.year, c, v); toast(changes.length ? 'Pressupost desat' : 'No hi ha canvis'); location.hash = '#/pressupost'; }
+      catch (err) { toast('No s\'ha pogut desar: ' + err.message, 'bad'); }
+    };
+  }
   if (r === 'ajustos') $('#fajust').onsubmit = (e) => {
     e.preventDefault();
     const [v, t, p] = ['#a-v', '#a-t', '#a-p'].map((s) => parseAmount($(s).value) / 100);

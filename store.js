@@ -56,7 +56,7 @@ export const store = {
     const s = emptyState();
     if (profiles[0]) { const p = profiles[0]; s.profile = { cat_des: p.cat_des, cat_ing: p.cat_ing, llindar_verd: +p.llindar_verd, llindar_taronja: +p.llindar_taronja, avis_pres: +p.avis_pres }; }
     for (const y of years) s.years[y.year] = { est_inicial: +y.est_inicial, objectiu: +y.objectiu, saldo_inicial: +y.saldo_inicial, mes_inici: y.mes_inici };
-    s.movements = movements.map((m) => ({ id: m.id, year: m.year, month: m.month, concept: m.concept, category: m.category, amount: +m.amount, created_at: m.created_at }));
+    s.movements = movements.map((m) => ({ id: m.id, year: m.year, month: m.month, concept: m.concept, category: m.category, amount: +m.amount, created_at: m.created_at, occurred_at: m.occurred_at || null }));
     for (const b of budgets) (s.budgets[b.year] ||= {})[b.category] = +b.amount;
     for (const v of savings) (s.savings[v.year] ||= {})[v.month] = { aportacio: +v.aportacio, retirada: +v.retirada };
     s.investments = investments.map((v) => ({ id: v.id, year: v.year, producte: v.producte, invertit: v.invertit == null ? '' : +v.invertit, aportacions: v.aportacions == null ? '' : +v.aportacions, valor_actual: v.valor_actual == null ? '' : +v.valor_actual }));
@@ -149,7 +149,7 @@ export const store = {
       check(await c.from('profiles').upsert({ user_id: u, ...s.profile }));
       const ys = Object.entries(s.years).map(([y, v]) => ({ user_id: u, year: +y, ...v }));
       if (ys.length) check(await c.from('years').insert(ys));
-      if (s.movements.length) check(await c.from('movements').insert(s.movements.map((m) => ({ user_id: u, id: m.id, year: m.year, month: m.month, concept: m.concept, category: m.category, amount: m.amount, created_at: m.created_at || new Date().toISOString() }))));
+      if (s.movements.length) check(await c.from('movements').insert(s.movements.map((m) => ({ user_id: u, id: m.id, year: m.year, month: m.month, concept: m.concept, category: m.category, amount: m.amount, created_at: m.created_at || new Date().toISOString(), occurred_at: m.occurred_at || null }))));
       const bs = []; for (const [y, o] of Object.entries(s.budgets)) for (const [cat, a] of Object.entries(o)) bs.push({ user_id: u, year: +y, category: cat, amount: a });
       if (bs.length) check(await c.from('budgets').insert(bs));
       const vs = []; for (const [y, o] of Object.entries(s.savings)) for (const [m, v] of Object.entries(o)) vs.push({ user_id: u, year: +y, month: +m, aportacio: v.aportacio || 0, retirada: v.retirada || 0 });
