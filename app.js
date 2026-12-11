@@ -1,5 +1,6 @@
 import { store, cloudEnabled } from './store.js';
-import { MESOS, DEFAULT_PROFILE, computeYear, pressupost, monthView, carryOver, tipus, ESTAT_TXT } from './calc.js';
+import { MESOS, DEFAULT_PROFILE, computeYear, pressupost, monthView, carryOver, tipus, ESTAT_TXT, budgetFor, hasMonthBudget, proposeBudget } from './calc.js';
+import { finReport } from './report.js';
 import { esc, eur, eur0, pct, parseAmount, numInput, icon, bar, chartMonths, chartSavings, donut, ring, serie, COLORS, openSheet, closeSheet, toast, confirmSheet } from './ui.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -10,7 +11,7 @@ const ui = { year: null, period: null, route: 'inici', mov: { q: '', type: 'tots
 async function boot() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js').catch(() => {});
   store.onChange(() => render());
-  window.addEventListener('hashchange', () => { ui.route = routeName(); render(); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => { ui.route = routeName(); if (ui.route !== 'editar-pressupost') ui.presMode = null; render(); window.scrollTo(0, 0); });
   document.addEventListener('click', onClick);
   try {
     if (cloudEnabled) {
@@ -41,7 +42,7 @@ const periodLabel = (p = ui.period) => (p === 'any' ? 'Any ' + ui.year : MESOS[p
 const tone = (v) => (v >= P().llindar_verd ? 'good' : v >= P().llindar_taronja ? 'warn' : 'bad');
 
 // ---------------------------------------------------------------- shell
-const TABS = [['inici', 'home', 'Inici'], ['moviments', 'list', 'Moviments'], null, ['pressupost', 'gauge', 'Pressupost'], ['estalvis', 'pig', 'Estalvis']];
+const TABS = [['inici', 'home', 'Inici'], ['moviments', 'list', 'Moviments'], null, ['informe', 'chart', 'Informe'], ['pressupost', 'gauge', 'Pressupost'], ['estalvis', 'pig', 'Estalvis']];
 function shell(body, active) {
   const tabs = TABS.map((t) => {
     if (!t) return `<button class="fab" data-act="new-mov" aria-label="Afegir moviment">${icon('plus', 26, 2)}</button>`;
@@ -53,7 +54,7 @@ function shell(body, active) {
 function render() {
   if (!store.state.profile || ui.year == null) return;
   const r = ui.route;
-  const map = { inici: [vInici, 'inici'], moviments: [vMoviments, 'moviments'], pressupost: [vPressupost, 'pressupost'], estalvis: [vEstalvis, 'estalvis'], mes: [vMes, ''], inversions: [vInversions, ''], dades: [vDades, ''], categories: [vCategories, ''], 'editar-pressupost': [vEditPres, ''], ajustos: [vAjustos, ''], copia: [vCopia, ''] };
+  const map = { inici: [vInici, 'inici'], moviments: [vMoviments, 'moviments'], pressupost: [vPressupost, 'pressupost'], estalvis: [vEstalvis, 'estalvis'], informe: [vInforme, 'informe'], mes: [vMes, ''], inversions: [vInversions, ''], dades: [vDades, ''], categories: [vCategories, ''], 'editar-pressupost': [vEditPres, ''], ajustos: [vAjustos, ''], copia: [vCopia, ''] };
   const [fn, tab] = map[r] || map.inici;
   const focus = document.activeElement?.id;
   const pos = document.activeElement?.selectionStart;
@@ -84,7 +85,7 @@ function objectiuBlock(c) {
 function catBars(items, total, color0) {
   if (!items.length) return `<p class="empty">Encara no hi ha moviments en aquest període.</p>`;
   const max = Math.max(...items.map((x) => x.v));
-  return `<ul class="catbars">${items.map((x, i) => `<li><div class="between"><span>${esc(x.cat)}</span><span class="num b">${eur(x.v)}</span></div>
+  return `<ul class="catbars">${items.map((x, i) => `<li class="catlink" data-act="cat-movs" data-cat="${esc(x.cat)}" role="button" tabindex="0"><div class="between"><span>${esc(x.cat)} <span class="mute small">›</span></span><span class="num b">${eur(x.v)}</span></div>
     ${bar(x.v / max, color0 === 'green' ? ['#1E5B47', '#4F8A74', '#8DB7A5'][Math.min(i, 2)] : ['#B4482A', '#D07A5C', '#E3A992'][Math.min(i, 2)])}
     ${x.extra ? `<p class="sub small">${x.extra}</p>` : ''}</li>`).join('')}</ul>`;
 }
@@ -140,6 +141,49 @@ function iniciMes(c) {
     ${v.comparacio.map((r, k) => `<tr><th scope="row">${r.label}</th><td class="num">${eur(r.cur)}</td><td class="num mute">${r.prev == null ? '—' : eur(r.prev)}</td><td class="num mute">${r.avg == null ? '—' : eur(r.avg)}</td><td>${trend(r.trend, k !== 1)}<span class="small mute">${r.var == null ? '' : ' ' + pct(r.var, 0)}</span></td></tr>`).join('')}
     </tbody></table></div><p class="sub small">La mitjana compta els mesos des de l'inici del control.</p></section>
   ${objectiuBlock(c)}`;
+}
+
+// Toca una categoria (On van / D'on venen els diners): els seus moviments del període, amb el total i, si és un mes, el pressupost.
+function catMovsSheet(cat) {
+  const per = ui.period;
+  const list = store.state.movements.filter((m) => m.year === ui.year && m.category === cat && (per === 'any' || m.month === per))
+    .sort((a, b) => new Date(sortKey(b)) - new Date(sortKey(a)));
+  const total = list.reduce((s, m) => s + m.amount, 0);
+  const isDes = tipus(cat, P()) === 'Despesa';
+  const budget = isDes && per !== 'any' ? budgetFor(store.state, ui.year, per, cat) : 0;
+  openSheet(`<header class="sheet-h"><button class="iconbtn" data-close aria-label="Tancar">${icon('x', 22)}</button><h2>${esc(cat)}</h2><span style="width:44px"></span></header>
+    <p class="sub center">${periodLabel()} · ${list.length} ${list.length === 1 ? 'moviment' : 'moviments'}</p>
+    <p class="num big center">${eur(total)}</p>
+    ${budget > 0 ? `<div class="mt8">${bar(total / budget, total > budget ? COLORS.red : total / budget >= P().avis_pres ? COLORS.amber : COLORS.green)}</div>
+      <p class="sub small center mt6">${pct(total / budget, 0)} del pressupost de ${eur(budget)} · ${total <= budget ? 'queden ' + eur(budget - total) : 'excés de ' + eur(total - budget)}</p>` : ''}
+    <ul class="movs mt12">${list.map(movRow).join('') || '<li><p class="empty">Cap moviment.</p></li>'}</ul>
+    <p class="sub small mt8">Toca un moviment per editar-lo.</p>`, { title: cat });
+}
+
+// ---------------------------------------------------------------- INFORME
+function vInforme() {
+  const r = finReport(store.state, today());
+  const tone = { superat: 'bad', risc: 'warn', sense: 'warn', ok: 'good' };
+  const label = { superat: 'Superat', risc: 'En risc', sense: 'Sense pressupost', ok: 'Bé' };
+  const card = (t, title, text) => `<div class="status ${t} mt12"><span class="dot"></span><p><b>${title}.</b> ${esc(text)}</p></div>`;
+  const vsWeek = r.week.prevSpent > 0 ? ` (la setmana passada, al mateix punt: ${eur(r.week.prevSpent)})` : '';
+  return `<h1 class="h1">Informe d'avui</h1>
+  <p class="sub">${MESOS[today().getMonth()]} · dia ${r.dayOfMonth} de ${r.daysInMonth} · queden ${r.daysLeft} dies</p>
+  ${card('neutral', 'Diagnòstic', r.diagnosi)}
+  ${card(/^Cap desviació/.test(r.alerta) ? 'good' : 'bad', 'Alerta', r.alerta)}
+  ${card('warn', 'Oportunitat', r.oportunitat)}
+  ${card('good', 'Objectiu de demà', r.objectiu)}
+  <div class="strip mt16"><div><p class="lbl">Avui</p><p class="num v bad">${eur(r.day.spent)}</p></div><div><p class="lbl">Setmana</p><p class="num v bad">${eur(r.week.spent)}</p></div><div><p class="lbl">Mes</p><p class="num v bad">${eur(r.month.des)}</p></div></div>
+  <p class="sub small">Aquesta setmana${vsWeek}.${r.month.prevSame != null ? ` El mes passat, fins al dia ${r.dayOfMonth}: ${eur(r.month.prevSame)}.` : ''}</p>
+  ${r.payday ? `<section class="block"><h2 class="h2">Fins al cobrament</h2><p class="sub">${r.payday.late ? `El cobrament del ${r.payday.date.slice(8)}/${+r.payday.date.slice(5, 7)} encara no està apuntat.` : `Falten ${r.payday.daysUntil} dies (${+r.payday.date.slice(8)}/${+r.payday.date.slice(5, 7)}). Saldo ${eur(r.saldo)}, dia a dia previst ${eur(r.payday.need)}, màxim ${eur(r.payday.perDay)} per dia.`}</p></section>` : ''}
+  <section class="block"><h2 class="h2">Pressupost per categoria</h2>
+    ${r.cats.length ? `<ul class="plist">${r.cats.map((x) => `<li><div class="prow"><div class="between"><span class="c">${esc(x.cat)}</span><span class="num small"><b>${eur(x.spent)}</b> <span class="mute">/ ${x.budget > 0 ? eur(x.budget) : 'sense límit'}</span></span></div>
+      ${x.budget > 0 ? `<div class="mt8">${bar(Math.min(x.spent / x.budget, 1), x.state === 'superat' ? COLORS.red : x.state === 'risc' ? COLORS.amber : COLORS.green)}</div>` : ''}
+      <div class="between small mute mt6"><span class="est ${tone[x.state]}">${label[x.state]}</span><span>previsió ${eur(x.forecast)}</span></div></div></li>`).join('')}</ul>` : '<p class="empty">Encara no hi ha despeses aquest mes.</p>'}
+    <p class="sub small">La previsió estira el ritme del dia a dia fins a final de mes. Les quotes fixes i les despeses puntuals no s'estiren.</p></section>
+  ${r.big.length ? `<section class="block"><h2 class="h2">Despeses grans del mes</h2><ul class="rows">${r.big.slice(0, 5).map((x) => `<li><span>${esc(x.concept)} <span class="mute small">· ${esc(x.cat)}</span></span><span class="num">${eur(x.amount)}</span></li>`).join('')}</ul></section>` : ''}
+  ${r.repeated.length ? `<section class="block"><h2 class="h2">Despeses que es repeteixen (30 dies)</h2><ul class="rows">${r.repeated.map((x) => `<li><span>${esc(x.concept)} <span class="mute small">· ${x.n} vegades</span></span><span class="num">${eur(x.total)}</span></li>`).join('')}</ul></section>` : ''}
+  ${r.missing.length ? `<section class="block"><h2 class="h2">Què falta</h2><ul class="rows">${r.missing.map((x) => `<li><span class="sub small">${esc(x)}</span></li>`).join('')}</ul></section>` : ''}`;
 }
 
 // ---------------------------------------------------------------- MOVIMENTS
@@ -266,28 +310,40 @@ function vPressupost() {
     ${per === 'any' ? `<p class="sub small">Pressupost acumulat de ${c.nMesos} ${c.nMesos === 1 ? 'mes' : 'mesos'} (des de ${MESOS[c.iniMes - 1].toLowerCase()})</p>` : ''}
   </div>
   ${c.superades ? `<div class="status bad mt12"><span class="dot"></span><p><b>${c.superades} ${c.superades === 1 ? 'categoria ha' : 'categories han'} superat</b> el pressupost acumulat de l'any.</p></div>` : ''}
+  ${per !== 'any' && hasMonthBudget(store.state, ui.year, per) ? `<p class="sub small mt12">${MESOS[per - 1]} té pressupost propi. <a class="lnk" href="#/editar-pressupost">Canvia'l</a></p>` : ''}
   <ul class="plist">${active.map(row).join('')}</ul>
   ${zero.length ? `<details class="more"><summary>${zero.length} categories sense pressupost ${icon('chev', 14)}</summary><ul class="plist">${zero.map(row).join('')}</ul></details>` : ''}
   <p class="sub small mt12">Verd fins al ${pct(p.avis_pres, 0)}, taronja a partir del ${pct(p.avis_pres, 0)} i vermell quan se supera. El límit que poses és mensual.</p>`;
 }
+// Mes que s'edita: el del període triat, o el mes actual si mires l'any.
+const presMonth = () => (ui.period !== 'any' ? ui.period : ui.year === today().getFullYear() ? today().getMonth() + 1 : null);
 function vEditPres() {
-  const p = P(), b = store.state.budgets[ui.year] || {};
+  const p = P(), m = presMonth();
+  if (ui.presMode == null) ui.presMode = m && hasMonthBudget(store.state, ui.year, m) ? 'mes' : 'any';
+  const monthMode = ui.presMode === 'mes' && m;
+  const b = monthMode ? Object.fromEntries(p.cat_des.map((c) => [c, budgetFor(store.state, ui.year, m, c)])) : store.state.budgets[ui.year] || {};
   const tot = p.cat_des.reduce((s2, c) => s2 + (+b[c] || 0), 0);
-  return `${back('#/pressupost', 'Pressupost')}<h1 class="h1">Editar pressupost ${ui.year}</h1>
-  <p class="sub">Escriu el límit mensual de cada categoria. Deixa-ho buit o a 0 si no hi vols límit.</p>
+  const own = m && hasMonthBudget(store.state, ui.year, m);
+  return `${back('#/pressupost', 'Pressupost')}<h1 class="h1">Editar pressupost</h1>
+  ${m ? `<div class="seg" role="group" aria-label="Quin pressupost"><button type="button" data-act="pres-mode" data-v="any" class="${!monthMode ? 'on' : ''}">General ${ui.year}</button><button type="button" data-act="pres-mode" data-v="mes" class="${monthMode ? 'on' : ''}">Només ${MESOS[m - 1].toLowerCase()}</button></div>` : ''}
+  <p class="sub mt12">${monthMode ? `Límits només per a ${MESOS[m - 1].toLowerCase()}. ${own ? 'Aquest mes ja té pressupost propi.' : 'Ara fa servir el general; si deses, tindrà el seu.'}` : 'Límit mensual de cada categoria per a tots els mesos que no tinguin pressupost propi.'} Deixa-ho buit o a 0 si no hi vols límit.</p>
+  ${m ? `<button type="button" class="btn ghost full mt12" data-act="pres-propose">${icon('chart', 18)} Omple amb una proposta segons el que he gastat</button><p class="sub small" id="bp-prop"></p>` : ''}
   <form id="fpres" class="form">
     <ul class="plist edit">${p.cat_des.map((c, i) => `<li><label for="bp-${i}">${esc(c)}</label><div class="eurin"><input id="bp-${i}" data-cat="${esc(c)}" class="inp num" inputmode="decimal" placeholder="0" value="${b[c] ? numInput(b[c]) : ''}"><span>€</span></div></li>`).join('')}</ul>
     <p class="sub small mt12">Per afegir, canviar el nom o esborrar categories, ves a <a class="lnk" href="#/categories">Categories</a>.</p>
     <div class="savebar"><div><p class="lbl">Total mensual</p><p class="num b" id="bp-tot">${eur(tot)}</p></div><button class="btn primary" type="submit">Desar</button></div>
     <p class="err" id="bp-err" role="alert"></p>
+    ${monthMode && own ? `<button type="button" class="btn ghost full mt12" data-act="pres-clear">Treu el pressupost propi de ${MESOS[m - 1].toLowerCase()} (torna al general)</button>` : ''}
   </form>`;
 }
 function budgetForm(cat) {
-  const cur = (store.state.budgets[ui.year] || {})[cat] || 0;
+  // Si el mes triat té pressupost propi, es canvia el d'aquell mes; si no, el general de l'any.
+  const m = ui.period !== 'any' && hasMonthBudget(store.state, ui.year, ui.period) ? ui.period : null;
+  const cur = m ? budgetFor(store.state, ui.year, m, cat) : (store.state.budgets[ui.year] || {})[cat] || 0;
   openSheet(`<header class="sheet-h"><button class="iconbtn" data-close aria-label="Tancar">${icon('x', 22)}</button><h2>${esc(cat)}</h2><span style="width:44px"></span></header>
     <label class="lbl center mt12" for="b-amt">Límit mensual</label>
     <div class="amount"><input id="b-amt" inputmode="decimal" value="${cur ? numInput(cur) : ''}" placeholder="0,00"><span>€</span></div>
-    <p class="sub small center">Pressupost de ${ui.year}. Deixa-ho a 0 si no vols límit.</p><p class="err" id="b-err" role="alert"></p>
+    <p class="sub small center">${m ? `Només ${MESOS[m - 1].toLowerCase()} ${ui.year} (té pressupost propi)` : `Pressupost general de ${ui.year}`}. Deixa-ho a 0 si no vols límit.</p><p class="err" id="b-err" role="alert"></p>
     <div class="row-btns"><button class="btn primary" data-save>Desar</button></div>`, {
     title: 'Pressupost',
     onMount: (s) => {
@@ -295,7 +351,8 @@ function budgetForm(cat) {
       s.querySelector('[data-save]').onclick = () => {
         const raw = $('#b-amt', s).value; const v = raw.trim() === '' ? 0 : parseAmount(raw);
         if (!(v >= 0)) { $('#b-err', s).textContent = 'Escriu un import vàlid.'; return; }
-        guard(store.setBudget(ui.year, cat, Math.round(v * 100) / 100), 'Pressupost desat');
+        const amt = Math.round(v * 100) / 100;
+        guard(m ? store.setMonthBudgets(ui.year, m, [[cat, amt]]) : store.setBudget(ui.year, cat, amt), 'Pressupost desat');
       };
     },
   });
@@ -382,6 +439,8 @@ function vAjustos() {
   ${f('a-v', 'Estalvi bo (verd) a partir de', p.llindar_verd, "Percentatge d'estalvi sobre els ingressos que es mostra en verd.")}
   ${f('a-t', 'Estalvi acceptable (taronja) a partir de', p.llindar_taronja, 'Per sota, es mostra en vermell.')}
   ${f('a-p', 'Avís de pressupost a partir de', p.avis_pres, 'Una categoria passa a «Al límit» quan arriba a aquest percentatge.')}
+  <label class="lbl mt16" for="a-dc">Dia de cobrament (opcional)</label><input id="a-dc" class="inp num" inputmode="numeric" placeholder="Ex.: 28" value="${p.dia_cobrament || ''}">
+  <p class="sub small">Dia del mes en què cobres. L'Informe et dirà si el saldo hi arriba i quant pots gastar per dia fins llavors.</p>
   <p class="err" id="a-err" role="alert"></p><button class="btn primary full mt16" type="submit">Desar</button></form>`;
 }
 function vCategories() {
@@ -498,6 +557,20 @@ async function onClick(e) {
   else if (act === 'period') periodSheet();
   else if (act === 'mov-type') { ui.mov.type = a.dataset.v; render(); }
   else if (act === 'edit-budget') budgetForm(a.dataset.cat);
+  else if (act === 'cat-movs') catMovsSheet(a.dataset.cat);
+  else if (act === 'pres-mode') { ui.presMode = a.dataset.v; render(); }
+  else if (act === 'pres-propose') {
+    const m = presMonth(); if (!m) return;
+    const pr = proposeBudget(store.state, ui.year, m);
+    document.querySelectorAll('#fpres input[data-cat]').forEach((el) => { const r = pr.rows.find((x) => x.cat === el.dataset.cat); el.value = r && r.suggest ? numInput(r.suggest) : ''; });
+    $('#fpres').dispatchEvent(new Event('input'));
+    $('#bp-prop').textContent = pr.months.length
+      ? `Mitjana de ${pr.months.map((x) => MESOS[x.month - 1].toLowerCase()).join(', ')}, arrodonida a 5 €. Revisa-la i prem Desar.`
+      : 'Encara no hi ha mesos anteriors amb despeses: es mantenen els límits que tenies.';
+  } else if (act === 'pres-clear') {
+    const m = presMonth();
+    if (m && (await confirmSheet(`${MESOS[m - 1]} tornarà a fer servir el pressupost general. Vols continuar?`, 'Treure'))) { await guard(store.clearMonthBudget(ui.year, m), 'Ara fa servir el general'); ui.presMode = null; location.hash = '#/pressupost'; }
+  }
   else if (act === 'saving') savingForm(a.dataset.m ? +a.dataset.m : null);
   else if (act === 'inv') invForm(a.dataset.id);
   else if (act === 'year') { ui.year = +a.dataset.y; localStorage.setItem('cf-year', ui.year); ui.period = ui.year === today().getFullYear() ? today().getMonth() + 1 : 'any'; render(); toast('Any ' + ui.year); }
@@ -536,9 +609,20 @@ function bindView(r) {
       e.preventDefault();
       const bad = inputs.find((el) => !(val(el) >= 0));
       if (bad) { $('#bp-err').textContent = `L'import de «${bad.dataset.cat}» no és vàlid.`; bad.focus(); return; }
-      const cur = store.state.budgets[ui.year] || {};
-      const changes = inputs.map((el) => [el.dataset.cat, Math.round(val(el) * 100) / 100]).filter(([c, v]) => (+cur[c] || 0) !== v);
-      try { for (const [c, v] of changes) await store.setBudget(ui.year, c, v); toast(changes.length ? 'Pressupost desat' : 'No hi ha canvis'); location.hash = '#/pressupost'; }
+      const m = presMonth();
+      const all = inputs.map((el) => [el.dataset.cat, Math.round(val(el) * 100) / 100]);
+      try {
+        if (ui.presMode === 'mes' && m) {
+          await store.setMonthBudgets(ui.year, m, all);
+          toast(`Pressupost de ${MESOS[m - 1].toLowerCase()} desat`);
+        } else {
+          const cur = store.state.budgets[ui.year] || {};
+          const changes = all.filter(([c, v]) => (+cur[c] || 0) !== v);
+          for (const [c, v] of changes) await store.setBudget(ui.year, c, v);
+          toast(changes.length ? 'Pressupost desat' : 'No hi ha canvis');
+        }
+        ui.presMode = null; location.hash = '#/pressupost';
+      }
       catch (err) { toast('No s\'ha pogut desar: ' + err.message, 'bad'); }
     };
   }
@@ -547,7 +631,9 @@ function bindView(r) {
     const [v, t, p] = ['#a-v', '#a-t', '#a-p'].map((s) => parseAmount($(s).value) / 100);
     if (![v, t, p].every((x) => x >= 0 && x <= 1)) return ($('#a-err').textContent = 'Escriu percentatges entre 0 i 100.');
     if (t > v) return ($('#a-err').textContent = "L'estalvi acceptable no pot ser més alt que l'estalvi bo.");
-    guard(store.setProfile({ ...P(), llindar_verd: v, llindar_taronja: t, avis_pres: p }), 'Avisos desats');
+    const dcRaw = $('#a-dc').value.trim(), dc = dcRaw === '' ? null : Math.round(+dcRaw);
+    if (dc !== null && !(dc >= 1 && dc <= 31)) return ($('#a-err').textContent = 'El dia de cobrament ha de ser entre 1 i 31.');
+    guard(store.setProfile({ ...P(), llindar_verd: v, llindar_taronja: t, avis_pres: p, dia_cobrament: dc }), 'Avisos desats');
   };
   if (r === 'copia') $('#imp').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;

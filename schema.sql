@@ -62,10 +62,23 @@ create table if not exists public.investments (
   valor_actual numeric check (valor_actual >= 0)
 );
 
+-- Pressupost propi d'un mes (si un mes en té, substitueix el general de l'any)
+create table if not exists public.budget_months (
+  user_id uuid not null default auth.uid() references auth.users on delete cascade,
+  year int not null,
+  month int not null check (month between 1 and 12),
+  category text not null,
+  amount numeric not null default 0 check (amount >= 0),
+  primary key (user_id, year, month, category)
+);
+
+-- Dia del mes en què arriba el cobrament principal (per a l'Informe)
+alter table public.profiles add column if not exists dia_cobrament smallint check (dia_cobrament between 1 and 31);
+
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles','years','movements','budgets','savings','investments'] loop
+  foreach t in array array['profiles','years','movements','budgets','budget_months','savings','investments'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists "own rows" on public.%I', t);
     execute format('create policy "own rows" on public.%I for all to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid())', t);
@@ -74,4 +87,4 @@ end $$;
 
 -- Permisos perquè els usuaris amb sessió iniciada puguin fer servir les taules (l'RLS continua limitant-los a les seves files)
 grant usage on schema public to authenticated;
-grant select, insert, update, delete on public.profiles, public.years, public.movements, public.budgets, public.savings, public.investments to authenticated;
+grant select, insert, update, delete on public.profiles, public.years, public.movements, public.budgets, public.budget_months, public.savings, public.investments to authenticated;

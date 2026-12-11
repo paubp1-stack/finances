@@ -158,3 +158,5 @@ details.more summary::-webkit-details-marker{display:none}details.more[open] sum
 .eurin{position:relative;width:128px;flex:none}.eurin .inp{margin:0;height:46px;text-align:right;padding-right:30px}.eurin span{position:absolute;right:12px;top:13px;color:var(--mute)}
 .savebar{position:sticky;bottom:calc(var(--sab) + 84px);display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 4px 14px rgba(22,24,29,.08)}
 .savebar .btn{min-height:46px;padding:0 26px}.savebar .b{font-size:18px;margin:2px 0 0}
+.catlink{cursor:pointer;border-radius:6px}.catlink:active{opacity:.6}
+.tab{font-size:10.5px}
